@@ -103,11 +103,17 @@ function ExportMenu({
         </Icon>
         <Text size="sm">{t(labels.download)}</Text>
       </Button>
-      <Popover placement="bottom end">
-        <Menu onAction={handleAction} aria-label={t(labels.download)}>
-          <MenuItem id="audit">{t(labels.auditCsv)}</MenuItem>
-          <MenuItem id="generic">{t(labels.genericWafList)}</MenuItem>
-          <MenuItem id="cloudflare">{t(labels.cloudflareCsv)}</MenuItem>
+      <Popover side="bottom" align="end">
+        <Menu aria-label={t(labels.download)}>
+          <MenuItem id="audit" onAction={handleAction}>
+            {t(labels.auditCsv)}
+          </MenuItem>
+          <MenuItem id="generic" onAction={handleAction}>
+            {t(labels.genericWafList)}
+          </MenuItem>
+          <MenuItem id="cloudflare" onAction={handleAction}>
+            {t(labels.cloudflareCsv)}
+          </MenuItem>
         </Menu>
       </Popover>
     </MenuTrigger>
@@ -150,7 +156,11 @@ export function IpReputationPanel({ websiteId }: { websiteId: string }) {
         allowSearch
         renderActions={() => (
           <Row gap alignItems="center" wrap="wrap">
-            <Select value={source} onChange={setSource} style={{ minWidth: 150 }}>
+            <Select
+              value={source}
+              onChange={value => setSource(value?.toString() ?? 'all')}
+              triggerProps={{ 'aria-label': t(labels.source), style: { minWidth: 150 } }}
+            >
               <ListItem id="all">{t(labels.allSources)}</ListItem>
               {sourceOptions.map(item => (
                 <ListItem key={item} id={item}>
@@ -160,8 +170,8 @@ export function IpReputationPanel({ websiteId }: { websiteId: string }) {
             </Select>
             <Select
               value={confidence}
-              onChange={value => setConfidence(value as ConfidenceFilter)}
-              style={{ minWidth: 150 }}
+              onChange={value => setConfidence((value ?? 'all') as ConfidenceFilter)}
+              triggerProps={{ 'aria-label': t(labels.confidence), style: { minWidth: 150 } }}
             >
               <ListItem id="all">{t(labels.allConfidence)}</ListItem>
               <ListItem id="high">{t(labels.highConfidence)}</ListItem>

@@ -55,12 +55,12 @@ test('renders report data, filters, and the export menu', async () => {
 
   expect(screen.getByText('203.0.113.4')).toBeInTheDocument();
   expect(screen.getByText('feodo, spamhaus-drop-v4')).toBeInTheDocument();
-  expect(screen.getAllByText('High confidence')).toHaveLength(3);
-  expect(screen.getAllByText('All sources')).toHaveLength(2);
-  expect(screen.getAllByText('All confidence')).toHaveLength(2);
+  expect(screen.getByRole('combobox', { name: 'Source' })).toHaveTextContent('All sources');
+  const confidence = screen.getByRole('combobox', { name: 'Confidence' });
+  expect(confidence).toHaveTextContent('All confidence');
 
-  await user.click(screen.getByRole('button', { name: /All confidence/ }));
-  await user.click(screen.getAllByRole('option', { name: 'High confidence' }).at(-1));
+  await user.click(confidence);
+  await user.click(screen.getByRole('option', { name: 'High confidence' }));
 
   await waitFor(() =>
     expect(queryMock).toHaveBeenLastCalledWith(
@@ -69,7 +69,8 @@ test('renders report data, filters, and the export menu', async () => {
     ),
   );
 
-  await user.click(screen.getByRole('button', { name: 'Download' }));
+  screen.getByRole('button', { name: 'Download' }).focus();
+  await user.keyboard('{Enter}');
 
   expect(screen.getByRole('menuitem', { name: 'Audit CSV' })).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: 'Generic WAF list' })).toBeInTheDocument();

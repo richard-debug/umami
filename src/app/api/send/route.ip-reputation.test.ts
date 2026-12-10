@@ -30,6 +30,7 @@ vi.mock('@/queries/sql', () => ({
   saveIpReputationHits: vi.fn(),
   saveSessionData: vi.fn(),
   saveSessionLink: vi.fn(),
+  tryClaimAnonymousSession: vi.fn(),
   updateSession: vi.fn(),
 }));
 
@@ -83,12 +84,12 @@ function send({ payload = {}, headers = {} }: { payload?: any; headers?: Record<
 
 function cacheToken(overrides: Record<string, any> = {}) {
   const timestamp = Math.floor(Date.now() / 1000);
-  const sessionSalt = getSalt(process.env.SALT_ROTATION || 'month', new Date(timestamp * 1000));
+  const sessionSalt = getSalt(process.env.SALT_ROTATION, new Date(timestamp * 1000));
 
   return createToken(
     {
       websiteId: WEBSITE_ID,
-      sessionId: uuid(WEBSITE_ID, REAL_IP, USER_AGENT, sessionSalt),
+      sessionId: uuid(WEBSITE_ID, REAL_IP, USER_AGENT, sessionSalt, ''),
       visitId: '44444444-4444-4444-4444-444444444444',
       iat: timestamp,
       type: CACHE_TOKEN_TYPE,

@@ -1,20 +1,19 @@
 import { timingSafeEqual } from 'node:crypto';
-import { startOfHour } from 'date-fns';
 import { isbot } from 'isbot';
 import { after } from 'next/server';
-import { z } from 'zod';
 import { checkAuth } from '@/lib/auth';
 import { getBlocklist } from '@/lib/blocklist';
 import clickhouse from '@/lib/clickhouse';
-import { CACHE_TOKEN_TYPE, COLLECTION_TYPE, EVENT_TYPE } from '@/lib/constants';
-import { getSalt, hash, secret, uuid } from '@/lib/crypto';
+import { type CollectionCache, resolveIdentifiedSession } from '@/lib/collection-session';
+import { CACHE_TOKEN_TYPE, COLLECTION_TYPE, EVENT_TYPE, FIELD_LENGTH } from '@/lib/constants';
+import { hash, secret } from '@/lib/crypto';
 import { getClientInfo, hasBlockedIp } from '@/lib/detect';
+import { truncateString } from '@/lib/format';
 import { getIpAddress } from '@/lib/ip';
 import { createToken, parseToken } from '@/lib/jwt';
 import { fetchWebsite } from '@/lib/load';
 import { parseRequest } from '@/lib/request';
 import { badRequest, forbidden, json, serverError } from '@/lib/response';
-import { anyObjectParam, urlOrPathParam } from '@/lib/schema';
 import { safeDecodeURI, safeDecodeURIComponent } from '@/lib/url';
 import {
   createSession,
@@ -22,70 +21,17 @@ import {
   saveIpReputationHits,
   saveSessionData,
   saveSessionLink,
+  tryClaimAnonymousSession,
   updateSession,
 } from '@/queries/sql';
+import { collectionSchema } from './request-schema';
 
-interface Cache {
-  websiteId: string;
-  sessionId: string;
-  visitId: string;
-  iat: number;
-  sessionLinkId?: string;
+interface Cache extends CollectionCache {
   ipHash?: string;
   reputationAt?: number;
 }
 
 const REPUTATION_RECHECK_INTERVAL = 24 * 60 * 60;
-
-// Reject strings whose first character is a spreadsheet formula trigger to
-// prevent CSV formula injection in analytics exports (defense-in-depth).
-const FORMULA_TRIGGER_RE = /^[=+\-@\t\r]/;
-const safeStringParam = () =>
-  z.string().refine(val => !FORMULA_TRIGGER_RE.test(val), {
-    message: 'Value must not start with =, +, -, @, tab, or carriage return',
-  });
-
-const schema = z.object({
-  type: z.enum(['event', 'identify', 'performance']),
-  payload: z
-    .object({
-      website: z.uuid().optional(),
-      link: z.uuid().optional(),
-      pixel: z.uuid().optional(),
-      data: anyObjectParam.optional(),
-      hostname: z.string().optional(),
-      language: z.string().optional(),
-      referrer: urlOrPathParam.optional(),
-      screen: z.string().optional(),
-      title: z.string().optional(),
-      url: urlOrPathParam.optional(),
-      name: safeStringParam().optional(),
-      tag: safeStringParam().optional(),
-      ip: z.string().optional(),
-      userAgent: z.string().optional(),
-      timestamp: z.coerce.number().int().optional(),
-      id: z.string().optional(),
-      browser: z.string().optional(),
-      os: z.string().optional(),
-      device: z.string().optional(),
-      lcp: z.number().nonnegative().max(60000).optional(),
-      inp: z.number().nonnegative().max(60000).optional(),
-      cls: z.number().nonnegative().max(100).optional(),
-      fcp: z.number().nonnegative().max(60000).optional(),
-      ttfb: z.number().nonnegative().max(60000).optional(),
-    })
-    .refine(
-      data => {
-        const keys = [data.website, data.link, data.pixel];
-        const count = keys.filter(Boolean).length;
-        return count === 1;
-      },
-      {
-        message: 'Exactly one of website, link, or pixel must be provided',
-        path: ['website'],
-      },
-    ),
-});
 
 /**
  * Whether this request demonstrably arrived through the deployment's own proxy.
@@ -151,13 +97,18 @@ async function getSessionIp(request: Request, payloadIp?: string) {
 
 export async function POST(request: Request) {
   try {
-    const { body, error } = await parseRequest(request, schema, { skipAuth: true });
+    const { body, error } = await parseRequest(request, collectionSchema, { skipAuth: true });
 
     if (error) {
       return error();
     }
 
     const { type, payload } = body;
+
+    if (type === 'error') {
+      const { collectError } = await import('@/lib/errors/collect');
+      return collectError(request, payload);
+    }
 
     const {
       website: websiteId,
@@ -174,6 +125,7 @@ export async function POST(request: Request) {
       tag,
       timestamp,
       id,
+      salt,
       lcp,
       inp,
       cls,
@@ -192,12 +144,12 @@ export async function POST(request: Request) {
       if (cacheHeader) {
         const result = await parseToken(cacheHeader, secret());
 
-        if (result?.type === CACHE_TOKEN_TYPE) {
+        if (result?.type === CACHE_TOKEN_TYPE && result.websiteId === websiteId) {
           cache = result;
         }
       }
 
-      // Find website
+      // Find website. Account collection blocks are enforced by the cloud gateway.
       if (!cache?.websiteId) {
         const website = await fetchWebsite(websiteId);
 
@@ -222,21 +174,28 @@ export async function POST(request: Request) {
     }
 
     // IP block
-    if (hasBlockedIp(ip)) {
+    if (await hasBlockedIp(ip)) {
       return forbidden();
     }
 
     const sessionIp = await getSessionIp(request, payload.ip);
-
-    const createdAt = timestamp ? new Date(timestamp * 1000) : new Date();
     const now = Math.floor(Date.now() / 1000);
+    const createdAt = timestamp !== undefined ? new Date(timestamp * 1000) : new Date();
+    const distinctId = truncateString(id, FIELD_LENGTH.distinctId);
 
-    const saltRotation = process.env.SALT_ROTATION || 'month';
-    const sessionSalt = getSalt(saltRotation, createdAt);
-    const visitSalt = hash(startOfHour(createdAt).toUTCString());
+    const { sessionId, visitId, iat, sessionDrift } = await resolveIdentifiedSession({
+      websiteId,
+      sourceId,
+      ip,
+      userAgent,
+      distinctId,
+      salt,
+      createdAt,
+      cache,
+      historical: timestamp !== undefined,
+      claimSession: tryClaimAnonymousSession,
+    });
 
-    const sessionId = uuid(sourceId, ip, userAgent, sessionSalt);
-    const sessionDrift = !!websiteId && !!cache?.sessionId && cache.sessionId !== sessionId;
     const shouldEnsureSession = !clickhouse.enabled && sessionDrift;
 
     // The cache token is a plain signed JWT, so it carries a hash rather than the address.
@@ -285,25 +244,9 @@ export async function POST(request: Request) {
         region,
         city,
         ip: sessionIp,
-        distinctId: id,
+        distinctId,
         createdAt,
       });
-    }
-
-    // Visit info
-    let visitId = cache?.visitId || uuid(sessionId, visitSalt);
-    let iat = cache?.iat || now;
-
-    // A drifted cache session should start a fresh visit on the recomputed session.
-    if (sessionDrift) {
-      visitId = uuid(sessionId, visitSalt);
-      iat = now;
-    }
-
-    // Expire visit after 30 minutes
-    if (!timestamp && now - iat > 1800) {
-      visitId = uuid(sessionId, visitSalt);
-      iat = now;
     }
 
     if (type === COLLECTION_TYPE.event) {
@@ -388,7 +331,7 @@ export async function POST(request: Request) {
         referrerDomain,
 
         // Session
-        distinctId: id,
+        distinctId,
         browser,
         os,
         device,
@@ -419,8 +362,8 @@ export async function POST(request: Request) {
         twclid,
       });
     } else if (type === COLLECTION_TYPE.identify) {
-      if (websiteId && id) {
-        const newLinkId = hash(sessionId, id);
+      if (websiteId && distinctId) {
+        const newLinkId = hash(sessionId, distinctId);
 
         if (sessionLinkId !== newLinkId) {
           // Best-effort: identity link failures must not block the session data write below.
@@ -429,13 +372,13 @@ export async function POST(request: Request) {
               saveSessionLink({
                 websiteId,
                 sessionId,
-                distinctId: id,
+                distinctId,
                 createdAt,
               }),
               updateSession({
                 websiteId,
                 sessionId,
-                distinctId: id,
+                distinctId,
               }),
             ]);
             sessionLinkId = newLinkId;
@@ -451,7 +394,7 @@ export async function POST(request: Request) {
           websiteId,
           sessionId,
           sessionData: data,
-          distinctId: id,
+          distinctId,
           createdAt,
         });
       }

@@ -137,7 +137,7 @@ jobs:
       - uses: pnpm/action-setup@v4
         if: steps.rebase.outputs.ok == 'true'
         with:
-          version: 10.15.1
+          version: 12.3.4
           run_install: false
 
       - uses: actions/setup-node@v4
@@ -154,8 +154,9 @@ jobs:
           DATABASE_URL: postgresql://user:pass@localhost:5432/dummy
           SKIP_DB_CHECK: 1
         run: |
-          set -o pipefail
+          set -euo pipefail
           pnpm install --frozen-lockfile
+          pnpm build:packages
           pnpm exec prisma generate
           pnpm exec tsc --noEmit
           pnpm test
