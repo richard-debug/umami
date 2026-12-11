@@ -45,10 +45,10 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 ## 2. 第一次部署并验证后台
 
 1. 在**现有 Dokploy 项目**中保留 Domains，粘贴本目录的 Compose，暂时省略 `umami.labels` 整块。查看 **Preview Compose**，确认数据库挂载原卷，Umami 仅发布 `127.0.0.1:13000`，连接器与 Umami 在同一网络，然后部署。检查容器健康和 Tunnel 的连接状态。
-2. 在个人电脑验证 SSH 备用入口。将 `user@server` 换成部署主机的 SSH 地址，转发后打开 `http://127.0.0.1:13000`。实际登录并确认能看到原网站和历史数据。
+2. 在个人电脑验证 SSH 备用入口。先在部署主机执行 `curl -fsS http://127.0.0.1:13000/api/heartbeat`，预期得到 `{"ok":true}`。再将 `user@server` 换成部署主机的 SSH 地址，转发后打开个人电脑上的 `http://127.0.0.1:13001`。实际登录并确认能看到原网站和历史数据。
 
    ```bash
-   ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:13000:127.0.0.1:13000 user@server
+   ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:13001:127.0.0.1:13000 user@server
    ```
 
 3. 在 Tunnel 的 **Routes** 添加 `admin-stats.example.com` 的 **Published application route**，路径留空，服务类型选 **HTTP**，同项目连接器的回源 URL 填 `http://umami:3000`。在 **Additional application settings** 打开 **Protect with Access**，选择正确的 Team Name 和上一步记录的应用 AUD，再保存。连接器会在转发前验证 Access JWT。后台域名由 Tunnel 发布并管理 DNS。[Cloudflare 推荐配置顺序](https://developers.cloudflare.com/reference-architecture/design-guides/identity-gated-edge/#remotely-managed-tunnel)
@@ -71,3 +71,8 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 | SSH 隧道 | 能登录并查看历史数据。如果依赖 IP 信誉功能，核对一条新会话的 IP |
 
 从 Tunnel 或 SSH 后台复制新埋点时，把脚本 URL 换成公网统计域名。若后台 Tunnel 有故障，通过 SSH 管理。若公网采集有故障，优先检查 Traefik 路由、网络和实际脚本路径。必须撤销第二次发布时，恢复第一次发布的 Compose 和 Domains，并沿用已固定的应用镜像和原数据库卷。恢复整站域名会重新公开后台。后续镜像升级单独部署。
+
+## 常见部署故障
+
+- **回环端口显示 Dokploy。** 先在部署主机检查 Umami 容器的 `3000/tcp` 映射和 `/api/heartbeat`。如果部署主机的 13000 已被 Dokploy 占用，给 Umami 选一个空闲的回环端口，再同步更新 SSH 命令的远端端口。使用宿主机版 `cloudflared` 时，也要更新它的回源端口。如果部署主机返回正确的 heartbeat，检查浏览器地址和 SSH 命令左侧的本地端口。[SSH 端口转发](https://man.openbsd.org/ssh#L)
+- **Umami 日志报 `28P01`。** 恢复最后一次正常运行时的数据库连接凭据，填入 Dokploy 的 `DB_PASSWORD` 并重新部署。确认 `db` 服务挂载原数据卷且指向本项目的数据库。可在该数据库容器内用 `psql -h db -U umami -d umami -W -c 'SELECT current_database(), current_user;'` 交互输入密码，验证 TCP 登录。若能登录但应用仍报错，核对应用收到的连接 URL，含 URL 保留字符的密码需要百分号编码。保留原数据卷，排查后再单独轮换密码。[PostgreSQL 错误码](https://www.postgresql.org/docs/15/errcodes-appendix.html) · [连接 URI](https://www.postgresql.org/docs/15/libpq-connect.html#LIBPQ-CONNSTRING-URIS)
