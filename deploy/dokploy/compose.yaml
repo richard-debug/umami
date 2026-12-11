@@ -4,6 +4,11 @@ services:
     restart: always
     ports:
       - "127.0.0.1:13000:3000"
+    networks:
+      default: {}
+      admin:
+        aliases:
+          - umami-admin-origin
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/heartbeat"]
       interval: 5s
@@ -13,7 +18,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: "postgresql://umami:${DB_PASSWORD:?Set DB_PASSWORD}@${UMAMI_DB_HOST:-db}:5432/umami"
+      DATABASE_URL: "postgresql://umami:${DB_PASSWORD:?Set DB_PASSWORD}@${UMAMI_DB_HOST:-umami-db}:5432/umami"
       DATABASE_TYPE: postgresql
       APP_SECRET: "${APP_SECRET:?Keep the existing APP_SECRET}"
       CLIENT_IP_HEADER: "${CLIENT_IP_HEADER:-}"
@@ -22,6 +27,7 @@ services:
       TWO_FACTOR_ENCRYPTION_KEY: "${TWO_FACTOR_ENCRYPTION_KEY:-}"
     labels:
       - "traefik.enable=true"
+      - "traefik.docker.network=${UMAMI_TRAEFIK_NETWORK:?Set the Dokploy Traefik network name}"
       - "traefik.http.services.umami-stats-public.loadbalancer.server.port=3000"
       - "traefik.http.routers.umami-stats-public.service=umami-stats-public"
       - "traefik.http.routers.umami-stats-public.entrypoints=websecure"
@@ -32,18 +38,13 @@ services:
         ((Path(`/script.js`) && (Method(`GET`) || Method(`HEAD`))) ||
         (Path(`/api/send`) && (Method(`POST`) || Method(`OPTIONS`))))
 
-  cloudflared:
-    image: cloudflare/cloudflared:2026.12.0
-    restart: unless-stopped
-    command: ["tunnel", "--no-autoupdate", "run"]
-    environment:
-      TUNNEL_TOKEN: "${UMAMI_TUNNEL_TOKEN:?Set UMAMI_TUNNEL_TOKEN in Dokploy}"
-    labels:
-      - "traefik.enable=false"
-
   db:
     image: postgres:15-alpine
     restart: always
+    networks:
+      default:
+        aliases:
+          - umami-db
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -55,6 +56,12 @@ services:
       POSTGRES_DB: umami
       POSTGRES_USER: umami
       POSTGRES_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD}"
+
+networks:
+  default: {}
+  admin:
+    external: true
+    name: umami-admin
 
 volumes:
   db-data:
