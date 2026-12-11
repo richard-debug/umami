@@ -70,8 +70,25 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 ## 3. 第二次部署并收紧公网入口
 
 1. 在第一次部署成功后，从 **Preview Compose** 中原 Domains 生成的 `traefik.docker.network` 标签读取实际网络名；也可在服务器用 `docker inspect` 查看 Umami 与 `dokploy-traefik` 共同接入的项目隔离网络。在 Dokploy **Environment** 先填 `UMAMI_TRAEFIK_NETWORK`。手写路由用它固定回源网络，避免 Traefik 在 Umami 加入多个网络时选错。[Traefik Docker 网络标签](https://doc.traefik.io/traefik/reference/routing-configuration/other-providers/docker/#traefikdockernetwork)
-2. 从同一项目的 Domains 移除所有指向 Umami 的整站规则，包括旧别名，保留统计域名的 DNS 记录。后台域名只在 Cloudflare Tunnel 中配置。恢复 `umami.labels` 整块。若网站使用自定义脚本路径、上报路径或 `BASE_PATH`，按浏览器实际请求修改规则。使用会话回放或热力图时还需放行 `GET/HEAD /recorder.js` 和 `POST/OPTIONS /api/record`。已在用的公开分享、短链接及外部管理 API 也需要分别确认。
-3. 在 **Preview Compose** 核对统计域名、原数据库卷、回环端口、项目网络、Traefik 的 HTTPS 入口及证书解析器后部署。确认 `traefik.docker.network` 展开为 Dokploy 的项目隔离网络名。若预览报 `required variable UMAMI_TRAEFIK_NETWORK is missing a value`，确认值已经保存在 **Umami 项目的 Environment**。第一次部署保留 Domains 时，省略 `umami.labels` 整块即可预览。[Dokploy Compose 域名](https://docs.dokploy.com/docs/core/docker-compose/domains) · [项目网络隔离](https://docs.dokploy.com/docs/core/docker-compose/utilities)
+2. 保留旧 Domains，先按下文的「切换前核对公开路径」检查现有埋点和集成，记录需要继续对外开放的请求。
+3. 从同一项目的 Domains 移除所有指向 Umami 的整站规则，包括旧别名，保留统计域名的 DNS 记录。后台域名只在 Cloudflare Tunnel 中配置。恢复 `umami.labels` 整块，并按刚才记录的公开路径和方法调整规则。
+4. 在 **Preview Compose** 核对统计域名、原数据库卷、回环端口、项目网络、Traefik 的 HTTPS 入口及证书解析器后部署。确认 `traefik.docker.network` 展开为 Dokploy 的项目隔离网络名。若预览报 `required variable UMAMI_TRAEFIK_NETWORK is missing a value`，确认值已经保存在 **Umami 项目的 Environment**。第一次部署保留 Domains 时，省略 `umami.labels` 整块即可预览。[Dokploy Compose 域名](https://docs.dokploy.com/docs/core/docker-compose/domains) · [项目网络隔离](https://docs.dokploy.com/docs/core/docker-compose/utilities)
+
+### 切换前核对公开路径
+
+1. 用无痕窗口打开**被统计的业务页面**。在开发者工具 **Network** 勾选 **Preserve log** 和 **Disable cache**，刷新页面，再触发一次实际埋点。记下脚本和采集请求的 **Request URL、Request Method、Status Code**，并在 Umami 实时面板确认访问。脚本和上报可能使用不同域名，配置了 `data-host-url` 时以采集请求的实际域名为准。[Chrome Network 面板](https://developer.chrome.com/docs/devtools/network/reference/) · [Umami 的 data-host-url](https://docs.umami.is/docs/tracker-configuration#data-host-url)
+2. 逐项验证在用的功能。浏览器里看不到的服务端集成、报表脚本或自动化任务，从对应调用方跑一次。下表为默认路径。使用自定义脚本、上报地址、`BASE_PATH` 或代理改写时，以进入 Traefik 时的实际路径为准。用 `Path()` 匹配路径部分，再用 `Method()` 限定方法。[Traefik 路由匹配](https://doc.traefik.io/traefik/reference/routing-configuration/http/routing/rules-and-priority/)
+
+   | 功能 | 需要核对的请求 |
+   | --- | --- |
+   | 普通访问统计与自定义事件 | `GET/HEAD /script.js`，`POST/OPTIONS /api/send`。默认标签已覆盖 |
+   | 回放或热力图 | `GET/HEAD /recorder.js`，`GET/OPTIONS /api/websites/<Website ID>/recorder`，`POST/OPTIONS /api/record`。先确认对应站点的录制配置请求成功，再核对上报。录制有采样，单次访问可能没有产生上报 |
+   | 短链接与追踪像素 | 用现有链接和像素分别测试 `GET /q/<slug>` 的跳转和 `GET /p/<slug>` 的图片响应，再核对各自的统计 |
+   | 公开分享 | 用无痕窗口打开一个现有分享链接，检查页面、资源和数据请求。仍需公开时，先确定该分享所需的入口和规则 |
+   | 外部管理 API | 确认调用方、认证方式和实际使用的路径。统计域名启用默认白名单后，管理 API 应走已授权的管理入口 |
+
+   录制器先读取站点配置，再根据启用状态和采样决定是否上报。为在用的站点放行具体的 `/api/websites/<Website ID>/recorder` 路径即可。[录制器请求源码](https://github.com/richard-debug/umami/blob/38d0fa5328d8524fbb9eb25dafce7a4f135421ee/src/recorder/index.js#L32-L36) · [录制配置接口](https://github.com/richard-debug/umami/blob/38d0fa5328d8524fbb9eb25dafce7a4f135421ee/src/app/api/websites/%5BwebsiteId%5D/recorder/route.ts)
+3. 部署白名单后，用同样的页面和操作重测，核对返回码、响应类型及 Umami 里的实际数据。跨域请求如果出现 `OPTIONS`，检查预检响应和随后是否发出了 `POST`。统计脚本应返回 JavaScript，采集接口也应能被浏览器正常读取。任何步骤出现 404 或 Access 登录页，先对照切换前的请求记录排查。
 
 ## 验收和回退
 
