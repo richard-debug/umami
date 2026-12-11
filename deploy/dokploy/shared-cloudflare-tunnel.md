@@ -2,6 +2,14 @@
 
 把 `cloudflared` 放在独立的 Dokploy 项目中，每接入一个后台，就给现有 Tunnel 增加一条域名到服务的路由。连接器项目统一保管 Tunnel Token，各后台的管理员由对应的 Cloudflare Access 应用授权。[Cloudflare Tunnel 路由](https://developers.cloudflare.com/tunnel/concepts/routing/)
 
+## 方案选择与社区案例
+
+当前部署采用 Dokploy 官方模板的 **host 网络 + 回环回源**。连接器和 Umami 在同一台 Linux 主机上时，管理域名通过 Access 回源到 `http://127.0.0.1:13000`，公网统计由 Traefik 转发脚本和上报端点。后续接入少量同机后台时，每个后台分配独立的回环端口、域名和 Access 策略即可。[Umami 部署指南](./README.md)
+
+- **host 网络 + 回环端口。** Reddit 有用户在连接器无法访问宿主机回环地址时改用 host 模式，解决了 502。这个模式沿用宿主机网络，连接器也能访问宿主机上的其他监听服务。[r/CloudFlare 的 502 排查](https://www.reddit.com/r/CloudFlare/comments/vbwm76/502_error_with_cloudflare_zero_trust_tunnel/) · [Docker host 网络](https://docs.docker.com/engine/network/drivers/host/)
+- **专用 bridge + 服务别名。** Reddit 有用户让同一个连接器加入多个应用网络，以服务名回源，容器重建导致的 IP 变化无需同步到 Tunnel 配置。需要缩小连接器可达范围时，可为每个应用保留单独的入口网络，只接入其 Web 服务和连接器，数据库留在项目网络内。[r/CloudFlare 的多网络案例](https://www.reddit.com/r/CloudFlare/comments/1mdhrl0/)
+- **Tunnel → Traefik → 应用。** 需要统一在 Dokploy 管理域名和转发规则时，可让连接器与反向代理共用入口网络，由代理按主机名分发。Unraid 有连接器已能访问 Traefik、后台仍报 502 的案例。验收时应从连接器所在网络验证正确的回源端口和域名路由，并从外部验证 Access 登录和应用响应。[r/selfhosted 的反向代理案例](https://www.reddit.com/r/selfhosted/comments/1jnt02i/is_there_an_easier_way_to_use_cloudflared_tunnels/) · [Unraid 排查案例](https://forums.unraid.net/topic/193537-unraid-714-502-bad-gateway-with-cloudflare-tunnel-traefik-all-configs-seem-correct/) · [Dokploy 路由指南](https://docs.dokploy.com/docs/core/guides/cloudflare-tunnels#understanding-traefik-routing-vs-direct-access)
+
 ## Dokploy 官方模板的默认接法
 
 官方模板将 `cloudflared` 配置为 `network_mode: host`，在 Linux 上与宿主机共享网络。模板初始化设定为 `isolated = false`，Domains 和 mounts 列表均为空。运维人员在现有连接器项目中填写 `CLOUDFLARE_TUNNEL_TOKEN`，Compose 将它传入容器的 `TUNNEL_TOKEN`。模板使用 `cloudflare/cloudflared:latest`、`tunnel --no-autoupdate run` 和 `restart: unless-stopped`。重新拉取 `latest` 时镜像版本可能改变。[模板 Compose](https://github.com/Dokploy/templates/blob/c3de62fb834ed91d56f437651f4d935ab1a6742d/blueprints/cloudflared/docker-compose.yml) · [初始化设置](https://github.com/Dokploy/templates/blob/c3de62fb834ed91d56f437651f4d935ab1a6742d/blueprints/cloudflared/template.toml) · [Docker host 网络](https://docs.docker.com/engine/network/drivers/host/)
