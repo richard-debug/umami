@@ -14,6 +14,16 @@
 
 保存当前 Raw Compose、Environment 和 Domains，备份 PostgreSQL 并确认备份可恢复。记录 Preview Compose 中的数据库卷、HTTPS 入口和证书解析器。本示例使用 `websecure` 和 `letsencrypt`。确认服务器运行 Docker Engine 28 或更高版本，早期版本在同一二层网络上存在回环端口可被其他主机访问的问题。[Docker 端口发布](https://docs.docker.com/engine/network/port-publishing/)
 
+不同 Compose 项目可以各自声明 `db-data:`。Docker 默认给实际卷名加上项目名前缀。同一项目升级时，在修改设置前记录 PostgreSQL 实际挂载的卷名。下面的命令只读取容器信息，执行前将最后一项换成当前的数据库容器名。[Compose 数据卷命名](https://docs.docker.com/reference/compose-file/volumes/)
+
+```bash
+docker inspect --type container \
+  --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' \
+  umami-db-container
+```
+
+开启网络隔离时沿用当前的卷隔离设置。Dokploy 的卷隔离可以给卷名追加后缀，切换这个选项可能让 PostgreSQL 挂载一个新卷。部署前在 **Preview Compose** 核对挂载，部署后再次执行上面的命令，确认仍是原卷。[Dokploy 卷隔离源码](https://github.com/Dokploy/dokploy/blob/canary/packages/server/src/utils/docker/collision.ts)
+
 在部署服务器查当前运行镜像，避免从 `latest` 重新拉取时同时触发应用升级。若有多个 Umami 实例，按项目选择容器。
 
 ```bash
