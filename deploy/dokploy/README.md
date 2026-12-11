@@ -1,6 +1,6 @@
 # 在 Dokploy 用 Cloudflare Access 管理 Umami
 
-[compose.yaml](./compose.yaml) 可粘贴到已有 Dokploy 项目的 **Raw Compose**。示例使用普通 **Docker Compose**、同项目的 PostgreSQL，以及现有命名卷 `db-data`。数据库和应用账号均为 `umami`。已有的 `cloudflared` 位于同一 Linux 主机上的另一个 Dokploy 项目，使用官方模板的 `network_mode: host`。
+[compose.yaml](./compose.yaml) 可粘贴到已有 Dokploy 项目的 **Raw Compose**。示例使用普通 **Docker Compose**、同项目的 PostgreSQL，以及现有命名卷 `db-data`。数据库和应用账号均为 `umami`。已有的 `cloudflared` 位于同一 Linux 主机上的另一个 Dokploy 项目，使用官方模板的 `network_mode: host`。**这套接法无需手动创建 Docker 网络。**
 
 | 入口 | 请求路径 |
 | --- | --- |
@@ -43,7 +43,7 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 ## 1. 准备后台域名和 Access
 
 1. 在 Cloudflare Zero Trust 的 **Access controls → Applications** 创建一个自托管应用。选择你控制的独立后台域名，例如 `admin-stats.example.com`，路径留空以覆盖整个域名。添加 `Allow` 策略，只包含管理员的邮箱或身份组，按需在身份提供商或 Access 上启用 MFA。记下 Zero Trust 的 **Team Name** 和此应用的 **Application Audience (AUD)**。[Access 自托管应用](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
-2. 打开已有连接器项目的 Raw Compose，核对 `cloudflared` 服务使用 `network_mode: host`，并在 Cloudflare 面板确认该 Tunnel 在线。官方模板从 Dokploy 的 `CLOUDFLARE_TUNNEL_TOKEN` 读取凭据。连接器和 Umami 在同一 Linux 主机时，Tunnel 可直接访问下文的回环端口。若现有连接器已定制为 bridge 模式，请使用跨项目网络方案。[官方模板](https://github.com/Dokploy/templates/tree/c3de62fb834ed91d56f437651f4d935ab1a6742d/blueprints/cloudflared) · [多项目接入方式](./shared-cloudflare-tunnel.md)
+2. 打开已有连接器项目的 Raw Compose，核对 `cloudflared` 服务使用 `network_mode: host`，并在 Cloudflare 面板确认该 Tunnel 在线。官方模板从 Dokploy 的 `CLOUDFLARE_TUNNEL_TOKEN` 读取凭据。连接器和 Umami 在同一 Linux 主机时，Tunnel 可直接访问下文的回环端口。若现有连接器已定制为 bridge 模式，请按独立指南配置应用和连接器的跨项目网络。[官方模板](https://github.com/Dokploy/templates/tree/c3de62fb834ed91d56f437651f4d935ab1a6742d/blueprints/cloudflared) · [bridge 接入指南](./shared-cloudflare-tunnel-bridge.md)
 
 ## 2. 第一次部署并验证后台
 
