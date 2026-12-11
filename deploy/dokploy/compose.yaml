@@ -32,6 +32,15 @@ services:
         ((Path(`/script.js`) && (Method(`GET`) || Method(`HEAD`))) ||
         (Path(`/api/send`) && (Method(`POST`) || Method(`OPTIONS`))))
 
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: "${UMAMI_TUNNEL_TOKEN:?Set UMAMI_TUNNEL_TOKEN in Dokploy}"
+    labels:
+      - "traefik.enable=false"
+
   db:
     image: postgres:15-alpine
     restart: always

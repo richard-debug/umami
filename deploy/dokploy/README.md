@@ -1,6 +1,12 @@
-# Dokploy 上的 Umami 私有后台
+# 在 Dokploy 用 Cloudflare Access 管理 Umami
 
-[compose.yaml](./compose.yaml) 用于已有的 Dokploy **Docker Compose** 项目。统计网站继续通过原域名加载脚本、上报事件，管理员通过 SSH 隧道打开完整后台。以下步骤假设 PostgreSQL 与 Umami 在同一项目，现有命名卷为 `db-data`，数据库和应用账号均为 `umami`。
+[compose.yaml](./compose.yaml) 可粘贴到已有 Dokploy 项目的 **Raw Compose**。示例使用普通 **Docker Compose**、同项目的 PostgreSQL，以及现有命名卷 `db-data`。数据库和应用账号均为 `umami`。
+
+| 入口 | 请求路径 |
+| --- | --- |
+| `stats.example.com` | Traefik 只转发 `GET/HEAD /script.js` 和 `POST/OPTIONS /api/send` |
+| `admin-stats.example.com` | Cloudflare Access 验证身份，Tunnel 转发后台页面和 API 到 `http://umami:3000` |
+| SSH 备用入口 | SSH 本地转发至服务端 `127.0.0.1:13000` |
 
 ## 部署前
 
@@ -15,12 +21,13 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
   --format '{{range .RepoDigests}}{{println .}}{{end}}'
 ```
 
-在 Dokploy Environment 中填写：
+在 Dokploy 的 **Environment** 中填写这些值。
 
 | 变量 | 值 |
 | --- | --- |
 | `UMAMI_IMAGE` | 上一步输出的完整 `ghcr.io/richard-debug/umami@sha256:…` |
 | `UMAMI_HOST` | 业务网站正在使用的统计域名，只填主机名 |
+| `UMAMI_TUNNEL_TOKEN` | 下文创建的 Umami 后台专用 Tunnel 的连接器 Token，保存在 Dokploy 中 |
 | `DB_PASSWORD` | 库内 `umami` 角色当前使用的密码。示例将其插入 URL，适用于现有配置中的字母数字密码 |
 | `APP_SECRET` | 当前应用使用的签名密钥 |
 | `CLIENT_IP_HEADER`、`DEBUG_SESSION_IP` | 沿用现有代理设置，调试日志默认关闭 |
@@ -28,17 +35,30 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 
 已有数据卷上的密码轮换需同步更新 PostgreSQL 角色和应用连接凭据。单改 `POSTGRES_PASSWORD` 只影响以后初始化的新库。若现用默认弱密码，安排单独轮换。[PostgreSQL 镜像初始化说明](https://hub.docker.com/_/postgres)
 
-## 分两次部署
+## 1. 准备后台域名和 Access
 
-1. 在**现有项目**中保留 Domains，粘贴本目录的 Compose，首次部署时省略 `umami.labels` 整块。在 Preview Compose 中核对卷和端口。部署后，在个人电脑运行下面的命令，将 `user@server` 换成部署主机的 SSH 登录地址。打开 `http://127.0.0.1:13000`，确认能登录并看到原网站和历史数据。
+1. 在 Cloudflare Zero Trust 的 **Access controls → Applications** 创建一个自托管应用。选择你控制的独立后台域名，例如 `admin-stats.example.com`，路径留空以覆盖整个域名。添加 `Allow` 策略，只包含管理员的邮箱或身份组，按需在身份提供商或 Access 上启用 MFA。记下 Zero Trust 的 **Team Name** 和此应用的 **Application Audience (AUD)**。[Access 自托管应用](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+2. 在 **Networking → Tunnels** 创建一个由 Cloudflare 管理的专用 Tunnel。选 Docker 连接器，找到安装命令中 `--token` 后的值，将它填入 Dokploy 的 `UMAMI_TUNNEL_TOKEN`。Compose 会把它以 `TUNNEL_TOKEN` 环境变量交给连接器。后台域名的路由在连接器上线后添加。[Tunnel 配置](https://developers.cloudflare.com/tunnel/configuration/) · [Tunnel Token](https://developers.cloudflare.com/tunnel/reference/tunnel-tokens/)
+
+已在同一台宿主机运行系统服务版 `cloudflared` 时，也可以复用现有连接器。采用这种方式时，省略 Compose 中的 `cloudflared` 服务及其 Token，回源地址改为 `http://127.0.0.1:13000`。复用另一个容器时，连接器需要接入 Umami 所在的项目网络，并用服务名 `umami` 回源。同一 Tunnel 的每个副本都需要能访问所配置的回源地址。[Compose 服务发现](https://docs.docker.com/compose/how-tos/networking/) · [Tunnel 副本](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-availability/deploy-replicas/)
+
+## 2. 第一次部署并验证后台
+
+1. 在**现有 Dokploy 项目**中保留 Domains，粘贴本目录的 Compose，暂时省略 `umami.labels` 整块。查看 **Preview Compose**，确认数据库挂载原卷，Umami 仅发布 `127.0.0.1:13000`，连接器与 Umami 在同一网络，然后部署。检查容器健康和 Tunnel 的连接状态。
+2. 在个人电脑验证 SSH 备用入口。将 `user@server` 换成部署主机的 SSH 地址，转发后打开 `http://127.0.0.1:13000`。实际登录并确认能看到原网站和历史数据。
 
    ```bash
    ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:13000:127.0.0.1:13000 user@server
    ```
 
-2. 在同一项目中移除所有指向 Umami 的整站域名规则，包括旧别名，保留统计域名的 DNS 记录。恢复完整 `labels` 块，确认 Isolated Deployments 已开启。再次预览，核对实际域名、HTTPS 设置和项目网络。Umami 应仅发布 `127.0.0.1:13000`，数据库应无宿主机端口，然后部署。[Dokploy Compose 域名](https://docs.dokploy.com/docs/core/docker-compose/domains) · [项目网络隔离](https://docs.dokploy.com/docs/core/docker-compose/utilities)
+3. 在 Tunnel 的 **Routes** 添加 `admin-stats.example.com` 的 **Published application route**，路径留空，服务类型选 **HTTP**，同项目连接器的回源 URL 填 `http://umami:3000`。在 **Additional application settings** 打开 **Protect with Access**，选择正确的 Team Name 和上一步记录的应用 AUD，再保存。连接器会在转发前验证 Access JWT。后台域名由 Tunnel 发布并管理 DNS。[Cloudflare 推荐配置顺序](https://developers.cloudflare.com/reference-architecture/design-guides/identity-gated-edge/#remotely-managed-tunnel)
+4. 用无痕窗口访问后台域名，确认先进入 Access 验证。用获准的身份通过 Access 和 Umami 两层登录，确认网站、报表等页面正常。若 Access 能登录但随后出现 502，检查 Tunnel 连接器与 Umami 是否同网，以及回源地址、端口和应用健康状态。
 
-若网站使用自定义脚本路径、上报路径或 `BASE_PATH`，部署前按浏览器实际请求修改规则。使用录制功能时还需放行脚本 `/recorder.js` 的 GET/HEAD 和接口 `/api/record` 的 POST/OPTIONS。公开分享、短链接及外部管理 API 会随整站路由关闭。
+## 3. 第二次部署并收紧公网入口
+
+1. 从同一项目的 Domains 移除所有指向 Umami 的整站规则，包括旧别名，保留统计域名的 DNS 记录。后台域名只在 Cloudflare Tunnel 中配置。
+2. 恢复 `umami.labels` 整块，确认 **Isolated Deployments** 已开启。若网站使用自定义脚本路径、上报路径或 `BASE_PATH`，按浏览器实际请求修改规则。使用会话回放或热力图时还需放行 `GET/HEAD /recorder.js` 和 `POST/OPTIONS /api/record`。已在用的公开分享、短链接及外部管理 API 也需要分别确认。
+3. 在 **Preview Compose** 核对统计域名、原数据库卷、回环端口、项目网络、Traefik 的 HTTPS 入口及证书解析器后部署。如果 Umami 加入了多个网络，核对 Traefik 选择的后端网络，必要时用 `traefik.docker.network` 指定双方共享的实际网络名。[Dokploy Compose 域名](https://docs.dokploy.com/docs/core/docker-compose/domains) · [项目网络隔离](https://docs.dokploy.com/docs/core/docker-compose/utilities) · [Traefik Docker 网络标签](https://doc.traefik.io/traefik/reference/routing-configuration/other-providers/docker/#traefikdockernetwork)
 
 ## 验收和回退
 
@@ -46,7 +66,8 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 | --- | --- |
 | 公网统计域名 | GET `/script.js` 返回 JavaScript。访问真实业务网站，确认 POST `/api/send` 成功，实时面板出现该次访问 |
 | 公网统计域名及旧别名 | GET `/login`、GET `/api/websites`、POST `/api/auth/login` 均无法到达后台。在仅有示例路由的 Traefik 上应返回 404 |
+| Tunnel 后台域名 | 未登录的浏览器先进入 Access，未授权账号被拒绝。授权账号通过 Access 后仍需登录 Umami |
 | 宿主机公网地址 | 从外部无法连接管理端口 13000 |
 | SSH 隧道 | 能登录并查看历史数据。如果依赖 IP 信誉功能，核对一条新会话的 IP |
 
-从 SSH 后台复制新埋点时，确认脚本 URL 使用公网统计域名。若采集异常，可通过隧道检查应用，并在 Dokploy 核对路由、网络和实际脚本路径。必要时用备份的 Compose 和 Domains 恢复原路由；恢复整站域名会重新公开后台。本次路由变更保持同一应用镜像和数据库卷，后续镜像升级单独部署。
+从 Tunnel 或 SSH 后台复制新埋点时，把脚本 URL 换成公网统计域名。若后台 Tunnel 有故障，通过 SSH 管理。若公网采集有故障，优先检查 Traefik 路由、网络和实际脚本路径。必须撤销第二次发布时，恢复第一次发布的 Compose 和 Domains，并沿用已固定的应用镜像和原数据库卷。恢复整站域名会重新公开后台。后续镜像升级单独部署。
