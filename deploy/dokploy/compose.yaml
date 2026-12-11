@@ -1,0 +1,51 @@
+services:
+  umami:
+    image: "${UMAMI_IMAGE:?Set UMAMI_IMAGE to the current fork image digest}"
+    restart: always
+    ports:
+      - "127.0.0.1:13000:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/heartbeat"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://umami:${DB_PASSWORD:?Set DB_PASSWORD}@db:5432/umami"
+      DATABASE_TYPE: postgresql
+      APP_SECRET: "${APP_SECRET:?Keep the existing APP_SECRET}"
+      CLIENT_IP_HEADER: "${CLIENT_IP_HEADER:-}"
+      DEBUG_SESSION_IP: "${DEBUG_SESSION_IP:-0}"
+      TRUSTED_PROXY_SECRET: "${TRUSTED_PROXY_SECRET:-}"
+      TWO_FACTOR_ENCRYPTION_KEY: "${TWO_FACTOR_ENCRYPTION_KEY:-}"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.services.umami-stats-public.loadbalancer.server.port=3000"
+      - "traefik.http.routers.umami-stats-public.service=umami-stats-public"
+      - "traefik.http.routers.umami-stats-public.entrypoints=websecure"
+      - "traefik.http.routers.umami-stats-public.tls=true"
+      - "traefik.http.routers.umami-stats-public.tls.certresolver=letsencrypt"
+      - >-
+        traefik.http.routers.umami-stats-public.rule=Host(`${UMAMI_HOST:?Set UMAMI_HOST to the public stats hostname}`) &&
+        ((Path(`/script.js`) && (Method(`GET`) || Method(`HEAD`))) ||
+        (Path(`/api/send`) && (Method(`POST`) || Method(`OPTIONS`))))
+
+  db:
+    image: postgres:15-alpine
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD}"
+
+volumes:
+  db-data:
