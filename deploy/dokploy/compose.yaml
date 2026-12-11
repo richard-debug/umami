@@ -6,9 +6,6 @@ services:
       - "127.0.0.1:13000:3000"
     networks:
       default: {}
-      admin:
-        aliases:
-          - umami-admin-origin
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/heartbeat"]
       interval: 5s
@@ -59,9 +56,6 @@ services:
 
 networks:
   default: {}
-  admin:
-    external: true
-    name: umami-admin
 
 volumes:
   db-data:
