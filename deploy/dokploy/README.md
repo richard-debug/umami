@@ -29,6 +29,7 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 | `UMAMI_HOST` | 业务网站正在使用的统计域名，只填主机名 |
 | `UMAMI_TUNNEL_TOKEN` | 下文创建的 Umami 后台专用 Tunnel 的连接器 Token，保存在 Dokploy 中 |
 | `DB_PASSWORD` | 库内 `umami` 角色当前使用的密码。示例将其插入 URL，适用于现有配置中的字母数字密码 |
+| `UMAMI_DB_HOST` | 默认 `db`。若 Umami 所在的网络中有多个数据库使用这个别名，首次部署前填本项目 PostgreSQL 容器的完整 DNS 别名，可在 Docker 网络信息的 `Aliases` 中找到 |
 | `APP_SECRET` | 当前应用使用的签名密钥 |
 | `CLIENT_IP_HEADER`、`DEBUG_SESSION_IP` | 沿用现有代理设置，调试日志默认关闭 |
 | `TRUSTED_PROXY_SECRET`、`TWO_FACTOR_ENCRYPTION_KEY` | 已配置代理校验或双因素认证时，沿用各自的值 |
@@ -75,4 +76,4 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 ## 常见部署故障
 
 - **回环端口显示 Dokploy。** 先在部署主机检查 Umami 容器的 `3000/tcp` 映射和 `/api/heartbeat`。如果部署主机的 13000 已被 Dokploy 占用，给 Umami 选一个空闲的回环端口，再同步更新 SSH 命令的远端端口。使用宿主机版 `cloudflared` 时，也要更新它的回源端口。如果部署主机返回正确的 heartbeat，检查浏览器地址和 SSH 命令左侧的本地端口。[SSH 端口转发](https://man.openbsd.org/ssh#L)
-- **Umami 日志报 `28P01`。** 恢复最后一次正常运行时的数据库连接凭据，填入 Dokploy 的 `DB_PASSWORD` 并重新部署。确认 `db` 服务挂载原数据卷且指向本项目的数据库。可在该数据库容器内用 `psql -h db -U umami -d umami -W -c 'SELECT current_database(), current_user;'` 交互输入密码，验证 TCP 登录。若能登录但应用仍报错，核对应用收到的连接 URL，含 URL 保留字符的密码需要百分号编码。保留原数据卷，排查后再单独轮换密码。[PostgreSQL 错误码](https://www.postgresql.org/docs/15/errcodes-appendix.html) · [连接 URI](https://www.postgresql.org/docs/15/libpq-connect.html#LIBPQ-CONNSTRING-URIS)
+- **Umami 日志报 `28P01`。** 确认本项目 PostgreSQL 挂载原数据卷，在其容器内用 `psql -h "$(hostname)" -U umami -d umami -W -c 'SELECT current_database(), current_user;'` 交互输入应用密码，验证 TCP 登录。若能登录，检查 Umami 加入的所有 Docker 网络。多个容器共用 `db` 别名时，将 `UMAMI_DB_HOST` 设为本项目数据库容器的完整 DNS 别名，在 Preview Compose 核对连接目标后重新部署。如果目标唯一，再核对应用收到的连接 URL，含 URL 保留字符的密码需要百分号编码。[Dokploy 网络隔离](https://docs.dokploy.com/docs/core/docker-compose/utilities) · [PostgreSQL 错误码](https://www.postgresql.org/docs/15/errcodes-appendix.html) · [连接 URI](https://www.postgresql.org/docs/15/libpq-connect.html#LIBPQ-CONNSTRING-URIS)
