@@ -29,7 +29,7 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 | `UMAMI_HOST` | 业务网站正在使用的统计域名，只填主机名 |
 | `UMAMI_TUNNEL_TOKEN` | 下文创建的 Umami 后台专用 Tunnel 的连接器 Token，保存在 Dokploy 中 |
 | `DB_PASSWORD` | 库内 `umami` 角色当前使用的密码。示例将其插入 URL，适用于现有配置中的字母数字密码 |
-| `UMAMI_DB_HOST` | 默认 `db`。若 Umami 所在的网络中有多个数据库使用这个别名，首次部署前填本项目 PostgreSQL 容器的完整 DNS 别名，可在 Docker 网络信息的 `Aliases` 中找到 |
+| `UMAMI_DB_HOST` | 项目网络隔离时留空，使用服务名 `db`。必须接入共享网络且出现重名时，可暂填本项目数据库的唯一 DNS 别名 |
 | `APP_SECRET` | 当前应用使用的签名密钥 |
 | `CLIENT_IP_HEADER`、`DEBUG_SESSION_IP` | 沿用现有代理设置，调试日志默认关闭 |
 | `TRUSTED_PROXY_SECRET`、`TWO_FACTOR_ENCRYPTION_KEY` | 已配置代理校验或双因素认证时，沿用各自的值 |
@@ -45,7 +45,7 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 
 ## 2. 第一次部署并验证后台
 
-1. 在**现有 Dokploy 项目**中保留 Domains，粘贴本目录的 Compose，暂时省略 `umami.labels` 整块。查看 **Preview Compose**，确认数据库挂载原卷，Umami 仅发布 `127.0.0.1:13000`，连接器与 Umami 在同一网络，然后部署。检查容器健康和 Tunnel 的连接状态。
+1. 在**现有 Dokploy 项目**中保留 Domains，粘贴本目录的 Compose，暂时省略 `umami.labels` 整块。先开启 **Isolated Deployments**，让 Dokploy 将 Traefik 接入本项目网络。在 **Preview Compose** 确认 Umami 与数据库通过项目网络通信，Umami 未加入共享的 `dokploy-network`，数据库挂载原卷，Umami 仅发布 `127.0.0.1:13000`，连接器与 Umami 在同一网络，然后部署。检查容器健康和 Tunnel 的连接状态。
 2. 在个人电脑验证 SSH 备用入口。先在部署主机执行 `curl -fsS http://127.0.0.1:13000/api/heartbeat`，预期得到 `{"ok":true}`。再将 `user@server` 换成部署主机的 SSH 地址，转发后打开个人电脑上的 `http://127.0.0.1:13001`。实际登录并确认能看到原网站和历史数据。
 
    ```bash
@@ -58,7 +58,7 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 ## 3. 第二次部署并收紧公网入口
 
 1. 从同一项目的 Domains 移除所有指向 Umami 的整站规则，包括旧别名，保留统计域名的 DNS 记录。后台域名只在 Cloudflare Tunnel 中配置。
-2. 恢复 `umami.labels` 整块，确认 **Isolated Deployments** 已开启。若网站使用自定义脚本路径、上报路径或 `BASE_PATH`，按浏览器实际请求修改规则。使用会话回放或热力图时还需放行 `GET/HEAD /recorder.js` 和 `POST/OPTIONS /api/record`。已在用的公开分享、短链接及外部管理 API 也需要分别确认。
+2. 恢复 `umami.labels` 整块。若网站使用自定义脚本路径、上报路径或 `BASE_PATH`，按浏览器实际请求修改规则。使用会话回放或热力图时还需放行 `GET/HEAD /recorder.js` 和 `POST/OPTIONS /api/record`。已在用的公开分享、短链接及外部管理 API 也需要分别确认。
 3. 在 **Preview Compose** 核对统计域名、原数据库卷、回环端口、项目网络、Traefik 的 HTTPS 入口及证书解析器后部署。如果 Umami 加入了多个网络，核对 Traefik 选择的后端网络，必要时用 `traefik.docker.network` 指定双方共享的实际网络名。[Dokploy Compose 域名](https://docs.dokploy.com/docs/core/docker-compose/domains) · [项目网络隔离](https://docs.dokploy.com/docs/core/docker-compose/utilities) · [Traefik Docker 网络标签](https://doc.traefik.io/traefik/reference/routing-configuration/other-providers/docker/#traefikdockernetwork)
 
 ## 验收和回退
@@ -76,4 +76,4 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 ## 常见部署故障
 
 - **回环端口显示 Dokploy。** 先在部署主机检查 Umami 容器的 `3000/tcp` 映射和 `/api/heartbeat`。如果部署主机的 13000 已被 Dokploy 占用，给 Umami 选一个空闲的回环端口，再同步更新 SSH 命令的远端端口。使用宿主机版 `cloudflared` 时，也要更新它的回源端口。如果部署主机返回正确的 heartbeat，检查浏览器地址和 SSH 命令左侧的本地端口。[SSH 端口转发](https://man.openbsd.org/ssh#L)
-- **Umami 日志报 `28P01`。** 确认本项目 PostgreSQL 挂载原数据卷，在其容器内用 `psql -h "$(hostname)" -U umami -d umami -W -c 'SELECT current_database(), current_user;'` 交互输入应用密码，验证 TCP 登录。若能登录，检查 Umami 加入的所有 Docker 网络。多个容器共用 `db` 别名时，将 `UMAMI_DB_HOST` 设为本项目数据库容器的完整 DNS 别名，在 Preview Compose 核对连接目标后重新部署。如果目标唯一，再核对应用收到的连接 URL，含 URL 保留字符的密码需要百分号编码。[Dokploy 网络隔离](https://docs.dokploy.com/docs/core/docker-compose/utilities) · [PostgreSQL 错误码](https://www.postgresql.org/docs/15/errcodes-appendix.html) · [连接 URI](https://www.postgresql.org/docs/15/libpq-connect.html#LIBPQ-CONNSTRING-URIS)
+- **Umami 日志报 `28P01`。** 确认本项目 PostgreSQL 挂载原数据卷，在其容器内用 `psql -h "$(hostname)" -U umami -d umami -W -c 'SELECT current_database(), current_user;'` 交互输入应用密码，验证 TCP 登录。若能登录，检查 Umami 加入的所有 Docker 网络。如果共享网络中也有名为 `db` 的服务，按第一次部署的步骤启用项目隔离，清除旧的 `UMAMI_DB_HOST` 覆盖值，核对 Preview Compose 后重新部署。在 Umami 容器内解析 `db`，应指向本项目 PostgreSQL 当前的地址。如果目标唯一，再核对应用收到的连接 URL，含 URL 保留字符的密码需要百分号编码。[Dokploy 网络隔离](https://docs.dokploy.com/docs/core/docker-compose/utilities) · [PostgreSQL 错误码](https://www.postgresql.org/docs/15/errcodes-appendix.html) · [连接 URI](https://www.postgresql.org/docs/15/libpq-connect.html#LIBPQ-CONNSTRING-URIS)
