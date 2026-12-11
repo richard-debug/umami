@@ -22,6 +22,7 @@ services:
       DEBUG_SESSION_IP: "${DEBUG_SESSION_IP:-0}"
       TRUSTED_PROXY_SECRET: "${TRUSTED_PROXY_SECRET:-}"
       TWO_FACTOR_ENCRYPTION_KEY: "${TWO_FACTOR_ENCRYPTION_KEY:-}"
+    # Add this block when replacing Dokploy Domains with the public collection routes.
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=${UMAMI_TRAEFIK_NETWORK:?Set the Dokploy Traefik network name}"

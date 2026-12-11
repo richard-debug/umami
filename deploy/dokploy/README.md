@@ -29,7 +29,7 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 | --- | --- |
 | `UMAMI_IMAGE` | 上一步输出的完整 `ghcr.io/richard-debug/umami@sha256:…` |
 | `UMAMI_HOST` | 业务网站正在使用的统计域名，只填主机名 |
-| `UMAMI_TRAEFIK_NETWORK` | **Isolated Deployments** 开启后，Preview Compose 中 Traefik 与 Umami 共享的 Dokploy 项目网络的实际名称；供手写路由选择后端网络 |
+| `UMAMI_TRAEFIK_NETWORK` | 第二次部署启用 `umami.labels` 时必填。填写 Traefik 和 Umami 共同接入的项目隔离网络的实际名称 |
 | `DB_PASSWORD` | 库内 `umami` 角色当前使用的密码。示例将其插入 URL，适用于现有配置中的字母数字密码 |
 | `UMAMI_DB_HOST` | 留空即使用项目私网别名 `umami-db`。如已配置旧的 `db` 覆盖值，请清除或改为 `umami-db` |
 | `APP_SECRET` | 当前应用使用的签名密钥 |
@@ -59,9 +59,9 @@ docker image inspect "$(docker inspect --format '{{.Image}}' "$umami_container")
 
 ## 3. 第二次部署并收紧公网入口
 
-1. 从同一项目的 Domains 移除所有指向 Umami 的整站规则，包括旧别名，保留统计域名的 DNS 记录。后台域名只在 Cloudflare Tunnel 中配置。
-2. 恢复 `umami.labels` 整块。若网站使用自定义脚本路径、上报路径或 `BASE_PATH`，按浏览器实际请求修改规则。使用会话回放或热力图时还需放行 `GET/HEAD /recorder.js` 和 `POST/OPTIONS /api/record`。已在用的公开分享、短链接及外部管理 API 也需要分别确认。
-3. 在 **Preview Compose** 核对统计域名、原数据库卷、回环端口、项目网络、Traefik 的 HTTPS 入口及证书解析器后部署。确认 `traefik.docker.network` 展开为 Dokploy 的项目隔离网络名。[Dokploy Compose 域名](https://docs.dokploy.com/docs/core/docker-compose/domains) · [项目网络隔离](https://docs.dokploy.com/docs/core/docker-compose/utilities) · [Traefik Docker 网络标签](https://doc.traefik.io/traefik/reference/routing-configuration/other-providers/docker/#traefikdockernetwork)
+1. 在第一次部署成功后，从 **Preview Compose** 中原 Domains 生成的 `traefik.docker.network` 标签读取实际网络名；也可在服务器用 `docker inspect` 查看 Umami 与 `dokploy-traefik` 共同接入的项目隔离网络。在 Dokploy **Environment** 先填 `UMAMI_TRAEFIK_NETWORK`。手写路由用它固定回源网络，避免 Traefik 在 Umami 加入多个网络时选错。[Traefik Docker 网络标签](https://doc.traefik.io/traefik/reference/routing-configuration/other-providers/docker/#traefikdockernetwork)
+2. 从同一项目的 Domains 移除所有指向 Umami 的整站规则，包括旧别名，保留统计域名的 DNS 记录。后台域名只在 Cloudflare Tunnel 中配置。恢复 `umami.labels` 整块。若网站使用自定义脚本路径、上报路径或 `BASE_PATH`，按浏览器实际请求修改规则。使用会话回放或热力图时还需放行 `GET/HEAD /recorder.js` 和 `POST/OPTIONS /api/record`。已在用的公开分享、短链接及外部管理 API 也需要分别确认。
+3. 在 **Preview Compose** 核对统计域名、原数据库卷、回环端口、项目网络、Traefik 的 HTTPS 入口及证书解析器后部署。确认 `traefik.docker.network` 展开为 Dokploy 的项目隔离网络名。若预览报 `required variable UMAMI_TRAEFIK_NETWORK is missing a value`，确认值已经保存在 **Umami 项目的 Environment**。第一次部署保留 Domains 时，省略 `umami.labels` 整块即可预览。[Dokploy Compose 域名](https://docs.dokploy.com/docs/core/docker-compose/domains) · [项目网络隔离](https://docs.dokploy.com/docs/core/docker-compose/utilities)
 
 ## 验收和回退
 
