@@ -8,6 +8,8 @@
 | `admin-stats.example.com` | Cloudflare Access 验证身份，Tunnel 转发后台页面和 API 到 `http://umami-admin-origin:3000` |
 | SSH 备用入口 | SSH 本地转发至服务端 `127.0.0.1:13000` |
 
+后续接入其他项目时，可沿用同一个连接器和 Tunnel。[多个 Dokploy 项目共用一条 Cloudflare Tunnel](./shared-cloudflare-tunnel.md)
+
 ## 部署前
 
 保存当前 Raw Compose、Environment 和 Domains，备份 PostgreSQL 并确认备份可恢复。记录 Preview Compose 中的数据库卷、HTTPS 入口和证书解析器。本示例使用 `websecure` 和 `letsencrypt`。确认服务器运行 Docker Engine 28 或更高版本，早期版本在同一二层网络上存在回环端口可被其他主机访问的问题。[Docker 端口发布](https://docs.docker.com/engine/network/port-publishing/)
